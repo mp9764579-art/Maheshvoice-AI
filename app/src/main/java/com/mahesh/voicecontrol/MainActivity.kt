@@ -4,12 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,117 +14,71 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
 
-    private var speechRecognizer: SpeechRecognizer? = null
     private lateinit var statusText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        try {
-            val layout = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(50, 80, 50, 50)
-            }
-
-            statusText = TextView(this).apply {
-                text = "వాయిస్ కంట్రోల్ సిద్ధంగా ఉంది...\nమాట్లాడటానికి 'Start Listening' నొక్కండి."
-                textSize = 18f
-            }
-
-            val startBtn = Button(this).apply {
-                text = "Start Listening (వాయిస్ ఆన్ చేయి)"
-                setOnClickListener { checkPermissionsAndListen() }
-            }
-
-            val accessBtn = Button(this).apply {
-                text = "Accessibility Settings ఓపెన్ చేయి"
-                setOnClickListener {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
-            }
-
-            layout.addView(statusText)
-            layout.addView(startBtn)
-            layout.addView(accessBtn)
-            setContentView(layout)
-
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CALL_PHONE),
-                101
-            )
-        } catch (e: Exception) {
-            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(50, 80, 50, 50)
         }
+
+        statusText = TextView(this).apply {
+            text = "బ్యాక్‌గ్రౌండ్ వాయిస్ కంట్రోల్ సిద్ధంగా ఉంది.\n'Start Background Voice' నొక్కి ఇన్‌స్టాగ్రామ్ ఓపెన్ చేయండి."
+            textSize = 18f
+        }
+
+        val startBtn = Button(this).apply {
+            text = "Start Background Voice (ఆన్ చేయి)"
+            setOnClickListener { startBackgroundService() }
+        }
+
+        val stopBtn = Button(this).apply {
+            text = "Stop Background Voice (ఆపు)"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, VoiceForegroundService::class.java))
+                statusText.text = "వాయిస్ సర్వీస్ ఆగిపోయింది."
+            }
+        }
+
+        val accessBtn = Button(this).apply {
+            text = "Accessibility Settings ఓపెన్ చేయి"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+
+        layout.addView(statusText)
+        layout.addView(startBtn)
+        layout.addView(stopBtn)
+        layout.addView(accessBtn)
+        setContentView(layout)
+
+        requestNeededPermissions()
     }
 
-    private fun checkPermissionsAndListen() {
+    private fun requestNeededPermissions() {
+        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        requestPermissions(perms.toTypedArray(), 101)
+    }
+
+    private fun startBackgroundService() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Toast.makeText(this, "ముందుగా మైక్రోఫోన్ పర్మిషన్ Allow చేయండి", Toast.LENGTH_SHORT).show()
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+            requestNeededPermissions()
             return
         }
 
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            statusText.text = "ఈ ఫోన్‌లో Google Speech Recognition అందుబాటులో లేదు."
-            return
+        val serviceIntent = Intent(this, VoiceForegroundService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
         }
-
-        try {
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            }
-
-            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onResults(results: Bundle?) {
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val command = matches?.get(0)?.lowercase() ?: ""
-                    statusText.text = "మీరు చెప్పింది: $command"
-                    executeCommand(command)
-                    speechRecognizer?.startListening(intent)
-                }
-
-                override fun onError(error: Int) {
-                    statusText.text = "వింటున్నాను... (మళ్ళీ మాట్లాడండి)"
-                    speechRecognizer?.startListening(intent)
-                }
-
-                override fun onReadyForSpeech(params: Bundle?) {
-                    statusText.text = "మాట్లాడండి, వింటున్నాను..."
-                }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-
-            speechRecognizer?.startListening(intent)
-        } catch (e: Exception) {
-            statusText.text = "ఎర్రర్: ${e.message}"
-        }
-    }
-
-    private fun executeCommand(cmd: String) {
-        when {
-            cmd.contains("scroll") || cmd.contains("next reel") || cmd.contains("పైకి") -> {
-                VoiceAccessibilityService.instance?.scrollUpReel()
-            }
-            cmd.contains("open instagram") -> {
-                val launchIntent = packageManager.getLaunchIntentForPackage("com.instagram.android")
-                if (launchIntent != null) startActivity(launchIntent)
-            }
-            cmd.contains("open gmail") || cmd.contains("mail") -> {
-                val mailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
-                startActivity(mailIntent)
-            }
-            cmd.startsWith("click ") -> {
-                val target = cmd.removePrefix("click ").trim()
-                VoiceAccessibilityService.instance?.clickButtonByText(target)
-            }
-        }
+        statusText.text = "బ్యాక్‌గ్రౌండ్ వాయిస్ ఆన్ అయింది! ఇప్పుడు ఇన్‌స్టాగ్రామ్ ఓపెన్ చేసి 'Next reel' అనండి."
     }
 }
