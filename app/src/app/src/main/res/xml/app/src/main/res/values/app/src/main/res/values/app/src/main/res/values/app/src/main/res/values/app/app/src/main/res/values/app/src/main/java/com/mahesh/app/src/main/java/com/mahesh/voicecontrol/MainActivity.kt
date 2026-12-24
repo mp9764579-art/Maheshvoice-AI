@@ -2,76 +2,112 @@ package com.mahesh.voicecontrol
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var speechRecognizer: SpeechRecognizer
+    private var speechRecognizer: SpeechRecognizer? = null
     private lateinit var statusText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        statusText = TextView(this).apply {
-            text = "వాయిస్ కంట్రోల్ సిద్ధంగా ఉంది..."
-            textSize = 18f
-            setPadding(40, 100, 40, 40)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(50, 80, 50, 50)
         }
-        setContentView(statusText)
+
+        statusText = TextView(this).apply {
+            text = "వాయిస్ కంట్రోల్ సిద్ధంగా ఉంది...\nమాట్లాడటానికి 'Start Listening' నొక్కండి."
+            textSize = 18f
+        }
+
+        val startBtn = Button(this).apply {
+            text = "Start Listening (వాయిస్ ఆన్ చేయి)"
+            setOnClickListener { checkPermissionsAndListen() }
+        }
+
+        val accessBtn = Button(this).apply {
+            text = "Accessibility Settings ఓపెన్ చేయి"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+
+        layout.addView(statusText)
+        layout.addView(startBtn)
+        layout.addView(accessBtn)
+        setContentView(layout)
 
         ActivityCompat.requestPermissions(
             this,
             arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CALL_PHONE),
             101
         )
-
-        if (VoiceAccessibilityService.instance == null) {
-            Toast.makeText(this, "దయచేసి Mahesh AI Voice Control Accessibility ఆన్ చేయండి", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-
-        setupVoiceListener()
     }
 
-    private fun setupVoiceListener() {
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+    private fun checkPermissionsAndListen() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "ముందుగా మైక్రోఫోన్ పర్మిషన్ Allow చేయండి", Toast.LENGTH_SHORT).show()
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+            return
         }
 
-        speechRecognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle?) {
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val command = matches?.get(0)?.lowercase() ?: ""
-                statusText.text = "మీరు చెప్పింది: $command"
-                executeCommand(command)
-                speechRecognizer.startListening(intent)
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            statusText.text = "ఈ ఫోన్‌లో Google Speech Recognition అందుబాటులో లేదు. Play Store లో Google యాప్ అప్‌డేట్ చేయండి."
+            return
+        }
+
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             }
 
-            override fun onError(error: Int) {
-                speechRecognizer.startListening(intent)
-            }
+            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) {
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val command = matches?.get(0)?.lowercase() ?: ""
+                    statusText.text = "మీరు చెప్పింది: $command"
+                    executeCommand(command)
+                    speechRecognizer?.startListening(intent)
+                }
 
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+                override fun onError(error: Int) {
+                    statusText.text = "వింటున్నాను... (మళ్ళీ మాట్లాడండి)"
+                    speechRecognizer?.startListening(intent)
+                }
 
-        speechRecognizer.startListening(intent)
+                override fun onReadyForSpeech(params: Bundle?) {
+                    statusText.text = "మాట్లాడండి, వింటున్నాను..."
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+
+            speechRecognizer?.startListening(intent)
+        } catch (e: Exception) {
+            statusText.text = "ఎర్రర్: ${e.message}"
+        }
     }
 
     private fun executeCommand(cmd: String) {
